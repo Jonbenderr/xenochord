@@ -1,0 +1,54 @@
+# Builds Xenochord for Windows and macOS on GitHub's servers.
+# Push this folder to a GitHub repo, then download the results from the "Actions" tab
+# (open the latest run, scroll to "Artifacts").
+name: Build
+on: [push, workflow_dispatch]
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure
+        run: cmake -B build -A x64   # uses whichever Visual Studio the runner has
+      - name: Build
+        run: cmake --build build --config Release --target Xenochord_VST3 Xenochord_Standalone
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Xenochord-Windows
+          path: |
+            build/Xenochord_artefacts/Release/VST3
+            build/Xenochord_artefacts/Release/Standalone
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: "Configure (universal: Apple Silicon + Intel)"
+        run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
+      - name: Build VST3, AU and Standalone
+        run: cmake --build build --config Release --target Xenochord_VST3 Xenochord_AU Xenochord_Standalone -- -quiet
+      - name: Validate the Audio Unit (auval)
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/Xenochord_artefacts/Release/AU/Xenochord.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          set +e
+          auval -v aumu Xnc1 Xnch > auval.txt 2>&1
+          code=$?
+          echo "----- auval output (last 80 lines) -----"
+          tail -80 auval.txt
+          echo "----- auval exit code: $code -----"
+          exit $code
+      - name: Package
+        run: |
+          mkdir -p dist
+          cd build/Xenochord_artefacts/Release
+          lipo -info "VST3/Xenochord.vst3/Contents/MacOS/Xenochord" "AU/Xenochord.component/Contents/MacOS/Xenochord" "Standalone/Xenochord.app/Contents/MacOS/Xenochord"
+          ditto -c -k --keepParent "VST3/Xenochord.vst3" "$GITHUB_WORKSPACE/dist/Xenochord.vst3.zip"
+          ditto -c -k --keepParent "AU/Xenochord.component" "$GITHUB_WORKSPACE/dist/Xenochord.component.zip"
+          ditto -c -k --keepParent "Standalone/Xenochord.app" "$GITHUB_WORKSPACE/dist/Xenochord.app.zip"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Xenochord-Mac
+          path: dist
