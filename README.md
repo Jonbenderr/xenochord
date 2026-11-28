@@ -93,6 +93,20 @@ semitone, fine and level · state-variable filter (LP24/LP12/HP12/BP12) with dri
 amount and key tracking · filter ADSR and amp ADSR · LFO (sine/triangle/random) to pitch and
 cutoff · chorus · reverb · master. 32 voices. Double-click any knob to reset it.
 
+## Installing on Mac (Apple Silicon and Intel)
+
+1. On the repo's **Actions** tab, open the latest run and download **Xenochord-Mac** under *Artifacts*.
+   Inside are `Xenochord.vst3.zip`, `Xenochord.component.zip` (Audio Unit) and `Xenochord.app.zip` (standalone).
+2. Unzip, then copy `Xenochord.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and/or `Xenochord.component`
+   to `~/Library/Audio/Plug-Ins/Components/` (in Finder: Cmd+Shift+G and paste the path).
+3. The build isn't signed with an Apple Developer ID, so run this once in Terminal or macOS will call it "damaged":
+   ```
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Xenochord.vst3 ~/Library/Audio/Plug-Ins/Components/Xenochord.component
+   ```
+4. In Live: *Settings → Plug-Ins* → turn on Audio Units and/or VST3 → **Rescan**.
+
+The MTS-ESP library on Mac lives at `/Library/Application Support/MTS-ESP/libMTS.dylib` (installed by ODDSound's free installer).
+
 ## Installing on Windows (prebuilt)
 
 1. Unzip `Xenochord-Windows.zip`.
