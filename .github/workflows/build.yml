@@ -1,7 +1,8 @@
 # Builds Xenochord for Windows and macOS on GitHub's servers.
 # Every push builds test builds (Actions tab -> run -> Artifacts).
-# Publishing a GitHub Release (e.g. tag v1.0.1) builds again and attaches a
-# Mac installer (.pkg) and a Windows zip to that release.
+# To publish a release: Actions tab -> Build -> "Run workflow", enter a version (e.g. 1.0.1).
+# That builds both platforms and creates a GitHub Release with a Mac installer (.pkg)
+# and a Windows zip. (Publishing a release by hand on GitHub also gets the files attached.)
 name: Build
 on:
   push:
@@ -9,9 +10,14 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 1.0.1 (leave empty for a test build)"
+        required: false
+        default: ""
 
 env:
-  RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
+  RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || (inputs.version != '' && format('v{0}', inputs.version)) || '' }}
 
 jobs:
   windows:
@@ -96,18 +102,25 @@ jobs:
           path: dist
 
   release:
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.version != '')
     needs: [windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
           path: dl
-      - name: Attach the installers to the release
+      - name: Publish the release with the installers
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -R dl
-          gh release upload "$RELEASE_TAG" dl/Xenochord-Mac/*.pkg dl/Xenochord-Windows/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+          files="$(ls dl/Xenochord-Mac/*.pkg) $(ls dl/Xenochord-Windows/*.zip)"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" $files --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" $files --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Xenochord $RELEASE_TAG" --notes-file .github/RELEASE_NOTES.md --latest
+          fi
