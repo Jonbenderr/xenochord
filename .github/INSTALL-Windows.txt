@@ -1,0 +1,13 @@
+XENOCHORD - INSTALL ON WINDOWS
+
+1. Copy the "Xenochord.vst3" folder into:
+       C:\Program Files\Common Files\VST3\
+
+2. In Ableton Live: Options > Preferences > Plug-Ins
+   Turn on "Use VST3 Plug-In System Folders", then click "Rescan".
+
+3. Put Xenochord on a MIDI track (Plug-Ins > Xenochord).
+
+Xenochord.exe is a standalone version that runs without a DAW.
+
+Full manual: https://github.com/Jonbenderr/xenochord#readme

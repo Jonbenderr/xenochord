@@ -4,6 +4,12 @@ A chord-progression generator fused with a 3-oscillator polyphonic synth, packag
 instrument. It writes progressions in ordinary 12-tone tuning **or** in microtonal tunings, and
 plays them on its own synth.
 
+## Download
+
+**[Download the latest version](https://github.com/Jonbenderr/xenochord/releases/latest)**: a one-click
+installer for Mac (Apple Silicon and Intel) and a zip for Windows. Step-by-step install instructions are
+on that page.
+
 ## Harmony engine
 
 | Control | What it does |
@@ -92,36 +98,6 @@ instrument plays along.
 semitone, fine and level · state-variable filter (LP24/LP12/HP12/BP12) with drive, envelope
 amount and key tracking · filter ADSR and amp ADSR · LFO (sine/triangle/random) to pitch and
 cutoff · chorus · reverb · master. 32 voices. Double-click any knob to reset it.
-
-## Installing on Mac (Apple Silicon and Intel)
-
-1. On the repo's **Actions** tab, open the latest run and download **Xenochord-Mac** under *Artifacts*.
-   Inside are `Xenochord.vst3.zip`, `Xenochord.component.zip` (Audio Unit) and `Xenochord.app.zip` (standalone).
-2. Unzip, then copy `Xenochord.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and/or `Xenochord.component`
-   to `~/Library/Audio/Plug-Ins/Components/` (in Finder: Cmd+Shift+G and paste the path).
-3. The build isn't signed with an Apple Developer ID, so run this once in Terminal or macOS will call it "damaged":
-   ```
-   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Xenochord.vst3 ~/Library/Audio/Plug-Ins/Components/Xenochord.component
-   ```
-4. In Live: *Settings → Plug-Ins* → turn on Audio Units and/or VST3 → **Rescan**.
-
-The MTS-ESP library on Mac lives at `/Library/Application Support/MTS-ESP/libMTS.dylib` (installed by ODDSound's free installer).
-
-## Installing on Windows (prebuilt)
-
-1. Unzip `Xenochord-Windows.zip`.
-2. Copy the whole `Xenochord.vst3` folder into `C:\Program Files\Common Files\VST3\`.
-3. Rescan plugins in your DAW (in Ableton Live: *Settings → Plug-Ins* → turn on
-   **Use VST3 Plug-In System Folders** → **Rescan**). It's an **instrument**, so put it on a MIDI track.
-
-`Xenochord.exe` is a standalone version that runs without a DAW.
-
-> The prebuilt Windows files were cross-compiled from Linux (MinGW + JUCE 7.0.12) and haven't
-> been tested on a real Windows machine yet. If anything misbehaves, build from source with
-> Visual Studio (below).
-
-To rebuild that way: `cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release
--DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DXENOCHORD_JUCE_DIR=/path/to/JUCE-7.0.12`
 
 ## Building
 
