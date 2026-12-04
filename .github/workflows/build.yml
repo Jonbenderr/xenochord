@@ -1,13 +1,17 @@
 # Builds Xenochord for Windows and macOS on GitHub's servers.
-# Every push builds and uploads test builds (Actions tab -> run -> Artifacts).
-# Pushing a version tag (e.g. v1.0.0) also publishes a GitHub Release with
-# a Mac installer (.pkg) and a Windows zip that anyone can download.
+# Every push builds test builds (Actions tab -> run -> Artifacts).
+# Publishing a GitHub Release (e.g. tag v1.0.1) builds again and attaches a
+# Mac installer (.pkg) and a Windows zip to that release.
 name: Build
 on:
   push:
     branches: [main]
-    tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
 
 jobs:
   windows:
@@ -21,7 +25,7 @@ jobs:
       - name: Package zip
         shell: pwsh
         run: |
-          $ver = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { 'dev' }
+          $ver = if ($env:RELEASE_TAG) { $env:RELEASE_TAG.TrimStart('v') } else { 'dev' }
           $r = "build/Xenochord_artefacts/Release"
           New-Item -ItemType Directory -Force pkg/Xenochord, dist | Out-Null
           Copy-Item -Recurse "$r/VST3/Xenochord.vst3" pkg/Xenochord/
@@ -43,7 +47,7 @@ jobs:
         run: cmake --build build --config Release --target Xenochord_VST3 Xenochord_AU Xenochord_Standalone -- -quiet
       - name: Build the installer (.pkg)
         run: |
-          VER=dev; [ "$GITHUB_REF_TYPE" = "tag" ] && VER="${GITHUB_REF_NAME#v}"
+          VER=dev; [ -n "$RELEASE_TAG" ] && VER="${RELEASE_TAG#v}"
           R=build/Xenochord_artefacts/Release
           lipo -info "$R/VST3/Xenochord.vst3/Contents/MacOS/Xenochord" "$R/AU/Xenochord.component/Contents/MacOS/Xenochord" "$R/Standalone/Xenochord.app/Contents/MacOS/Xenochord"
           ROOT="$RUNNER_TEMP/pkgroot"
@@ -92,20 +96,18 @@ jobs:
           path: dist
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'release'
     needs: [windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
           path: dl
-      - name: Publish the release
+      - name: Attach the installers to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -R dl
-          gh release create "$GITHUB_REF_NAME" dl/Xenochord-Mac/*.pkg dl/Xenochord-Windows/*.zip \
-            --repo "$GITHUB_REPOSITORY" --title "Xenochord ${GITHUB_REF_NAME}" --notes-file .github/RELEASE_NOTES.md
+          gh release upload "$RELEASE_TAG" dl/Xenochord-Mac/*.pkg dl/Xenochord-Windows/*.zip --clobber --repo "$GITHUB_REPOSITORY"
