@@ -3,6 +3,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "Harmony.h"
 #include "SynthVoice.h"
+#include "StepSeq.h"
 
 class XenochordProcessor : public juce::AudioProcessor,
                            private juce::AsyncUpdater,
@@ -41,6 +42,15 @@ public:
     const Progression& getUIProgression() const { return uiProgression; }
     void setAudition (int index) { auditionRequest.store (index); }
 
+    // ---- step sequencer (message thread) ----
+    SeqBank& getSeqBank() { return seqBank; }
+    void seqBankChanged();                               // publish edits to the audio thread
+    void fillPatternFromProgression (int pattern, int stepsPerChord, int style, int var);
+    struct SeqInput { int chord = 0, step = -1, pattern = -1; };   // step >= 0: recorded while playing
+    bool popSeqInput (SeqInput& out);
+    std::atomic<int> seqStepDisplay { -1 }, seqPatternDisplay { 0 };
+    std::atomic<bool> seqRecord { false };
+
     // ---- MTS-ESP status for the UI ----
     enum class MtsStatus { off, active, noLibrary, otherMaster };
     MtsStatus getMtsStatus() const { return mtsStatus.load(); }
@@ -77,6 +87,11 @@ private:
     void handleMidi (const juce::MidiMessage& m);
     void sequencerTick (double ppq);
     void arpTick (double ppq);
+    void stepSeqTick (double ppq);
+    void stepSeqStop();
+    int  nextSeqPattern (int current, bool chain, int selected) const;
+    void playPhraseEvent (const PhraseEv& ev, int chord, int octShift, double onPpq, double tickLen,
+                          int extraTicks, double nowPpq);
     float rootHz() const;
     int rootNote() const;
     const Tuning& currentTuning() const;
@@ -125,6 +140,20 @@ private:
     int arpWalkPos = 0;
     bool arpSounding = false;
     double arpOffPpq = 0;
+
+    // step sequencer state
+    SeqBank seqBank;                 // message thread
+    juce::SpinLock bankLock;
+    SeqBank sharedBank, audioBank;
+    std::atomic<int> bankVersion { 0 };
+    int audioBankVersion = -1;
+    juce::AbstractFifo seqFifo { 64 };
+    SeqInput seqFifoBuf[64];
+    bool seqRunning = false, lastStepSeqOn = false;
+    int seqCurPat = 0, seqLastStep = -1, seqLastTick = -1, seqKeySlot = 0;
+    double seqPatStart = 0, seqStepFrac = 0;
+    struct SeqNote { int key = 0; double offPpq = 0; bool sustain = false, active = false; };
+    SeqNote seqNotes[64];
 
     // midi out state
     juce::MidiBuffer outMidi;

@@ -2,28 +2,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
-
-// Font helper that compiles on JUCE 7 (used for the MinGW Windows build) and JUCE 8
-inline juce::Font xfont (float size, bool bold = false)
-{
-   #if JUCE_MAJOR_VERSION >= 8
-    return juce::Font (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain));
-   #else
-    return juce::Font (size, bold ? juce::Font::bold : juce::Font::plain);
-   #endif
-}
-
-namespace XC
-{
-    const juce::Colour bg       { 0xff0d0e18 };
-    const juce::Colour panel    { 0xff161a2b };
-    const juce::Colour panelHi  { 0xff1f2440 };
-    const juce::Colour teal     { 0xff3ef2d0 };
-    const juce::Colour magenta  { 0xffff4fa3 };
-    const juce::Colour violet   { 0xff8a7dff };
-    const juce::Colour text     { 0xffd2d6f0 };
-    const juce::Colour dim      { 0xff6b7094 };
-}
+#include "Theme.h"
+#include "StepSeqView.h"
 
 class XenoLookAndFeel : public juce::LookAndFeel_V4
 {
@@ -67,6 +47,7 @@ public:
     void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
     int selected = 0;
     std::function<void()> onSelect;
+    std::function<void (int)> onChordClicked;
 private:
     int cardAt (juce::Point<int>) const;
     juce::Rectangle<float> cardBounds (int i, int n) const;
@@ -123,12 +104,18 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> playAtt, bassAtt, arpAtt, synthAtt;
     ArpRhythmView arpView;
     juce::Label midiStatus, syncLabel;
+
+    StepSeqView stepView;
+    juce::TextButton synthTab { "SYNTH" }, seqTab { "STEP SEQUENCER" };
+    std::vector<juce::Component*> synthComps;
+    bool showSeq = false;
+    void setShowSeq (bool);
     void updateMidiStatus();
 
     ProgressionView progView;
     TuningWheel wheel;
 
-    struct Section { juce::String title; juce::Rectangle<int> r; juce::Colour c; };
+    struct Section { juce::String title; juce::Rectangle<int> r; juce::Colour c; bool synth = false; };
     std::vector<Section> sections;
 
     int lastVersion = -1, lastChord = -2;

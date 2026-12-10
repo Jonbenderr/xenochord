@@ -62,6 +62,11 @@ APVTS::ParameterLayout XenochordProcessor::createLayout()
     ps.push_back (std::make_unique<AudioParameterFloat>  (pid ("arpratchet"), "Arp Ratchet", NormalisableRange<float> (0, 1), 0.f, pctAttr));
     ps.push_back (std::make_unique<AudioParameterFloat>  (pid ("arpchance"), "Arp Chance", NormalisableRange<float> (0, 1), 1.f, pctAttr));
 
+    // ---------------- step sequencer ----------------
+    ps.push_back (std::make_unique<AudioParameterBool>   (pid ("stepseq"), "Step Sequencer", false));
+    ps.push_back (std::make_unique<AudioParameterInt>    (pid ("seqpattern"), "Seq Pattern", 1, kSeqPatterns, 1));
+    ps.push_back (std::make_unique<AudioParameterBool>   (pid ("seqchain"), "Seq Chain", false));
+
     // ---------------- MIDI out ----------------
     ps.push_back (std::make_unique<AudioParameterChoice> (pid ("midiout"), "MIDI Out", StringArray {
         "Off", "Notes (12-TET)", "MPE (pitch bend)", "MTS-ESP (tuned)" }, 0));
@@ -127,7 +132,8 @@ APVTS::ParameterLayout XenochordProcessor::createLayout()
 
 
 // key spaces used to tag voices / held notes by where they came from
-static constexpr int kSeqBase = 1000, kAuditionBase = 2000, kArpBase = 3000, kTrigBase = 10000;
+static constexpr int kSeqBase = 1000, kAuditionBase = 2000, kArpBase = 3000, kStepBase = 4000, kTrigBase = 10000;
+static constexpr int kStepKeys = 64;
 static constexpr int kKeyMax = 1 << 30;
 
 // ============================================================================
@@ -155,7 +161,15 @@ XenochordProcessor::XenochordProcessor()
     apvts.addParameterListener ("length", this);
     apvts.addParameterListener ("midiout", this);
 
+    getPhraseStyles();
     regenerate();
+
+    // factory patterns built from the progression (styles: 1 Repeat, 4 Broken, 5 Strum, 7 Bass+Chord)
+    fillPatternFromProgression (0, 4, 1, 0);
+    fillPatternFromProgression (1, 2, 4, 0);
+    fillPatternFromProgression (2, 4, 5, 2);
+    fillPatternFromProgression (3, 4, 7, 0);
+    seqBankChanged();
 }
 
 XenochordProcessor::~XenochordProcessor()
@@ -291,6 +305,8 @@ void XenochordProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     masterGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (p ("master")->load()));
     numPending = 0;
     numHeld = 0;
+    seqRunning = false;
+    for (auto& n : seqNotes) n.active = false;
     lastChordAbs = lastStepAbs = arpLastStep = -1;
     wasPlaying = false;
     needMpeConfig = true;
@@ -395,6 +411,20 @@ void XenochordProcessor::handleMidi (const juce::MidiMessage& m)
             sourceRelease (kTrigBase + note * 16, kTrigBase + note * 16 + 16);
             triggerChord (idx, kTrigBase + note * 16, vel, 0);
             currentChord = idx;
+
+            if (p ("stepseq")->load() > 0.5f)   // step entry (stopped) or real-time record (playing)
+            {
+                SeqInput in; in.chord = idx;
+                if (seqRunning && seqRecord.load())
+                {
+                    const int len = audioBank.p[seqCurPat].length;
+                    in.step = (seqLastStep + (seqStepFrac > 0.5 ? 1 : 0)) % juce::jmax (1, len);
+                    in.pattern = seqCurPat;
+                }
+                int s1, n1, s2, n2;
+                seqFifo.prepareToWrite (1, s1, n1, s2, n2);
+                if (n1 + n2 > 0) { seqFifoBuf[n1 > 0 ? s1 : s2] = in; seqFifo.finishedWrite (1); }
+            }
         }
         else
         {
@@ -595,6 +625,205 @@ void XenochordProcessor::arpTick (double ppq)
     arpSounding = true;
 }
 
+// ---- step sequencer ----
+void XenochordProcessor::seqBankChanged()
+{
+    {
+        const juce::SpinLock::ScopedLockType sl (bankLock);
+        sharedBank = seqBank;
+    }
+    ++bankVersion;
+}
+
+void XenochordProcessor::fillPatternFromProgression (int pattern, int stepsPerChord, int style, int var)
+{
+    auto& P = seqBank.p[juce::jlimit (0, kSeqPatterns - 1, pattern)];
+    const int L = juce::jmax (1, engine.getLength());
+    const int spc = juce::jlimit (1, 16, stepsPerChord);
+    P = SeqPattern();
+    P.length = juce::jlimit (1, kSeqSteps, L * spc);
+    P.style = style; P.var = var;
+    for (int i = 0; i < P.length; ++i)
+        P.steps[i].chord = (int8_t) ((i % spc == 0) ? (i / spc) % L : kStepTie);
+}
+
+bool XenochordProcessor::popSeqInput (SeqInput& out)
+{
+    int s1, n1, s2, n2;
+    seqFifo.prepareToRead (1, s1, n1, s2, n2);
+    if (n1 + n2 == 0) return false;
+    out = seqFifoBuf[n1 > 0 ? s1 : s2];
+    seqFifo.finishedRead (1);
+    return true;
+}
+
+int XenochordProcessor::nextSeqPattern (int current, bool chain, int selected) const
+{
+    if (! chain) return selected;
+    for (int k = 1; k <= kSeqPatterns; ++k)
+    {
+        const int q = (current + k) % kSeqPatterns;
+        if (! audioBank.p[q].isEmpty()) return q;
+    }
+    return current;
+}
+
+void XenochordProcessor::stepSeqStop()
+{
+    releaseKeyRange (kStepBase, kStepBase + kStepKeys);
+    sourceRelease (kStepBase, kStepBase + kStepKeys);
+    for (auto& n : seqNotes) n.active = false;
+    seqRunning = false;
+    seqLastStep = seqLastTick = -1;
+    seqStepDisplay = -1;
+}
+
+void XenochordProcessor::stepSeqTick (double ppq)
+{
+    // end notes whose time is up
+    for (auto& n : seqNotes)
+        if (n.active && ppq >= n.offPpq) { releaseKeyRange (n.key, n.key + 1); n.active = false; }
+
+    const bool chain = p ("seqchain")->load() > 0.5f;
+    const int selected = juce::jlimit (0, kSeqPatterns - 1, (int) p ("seqpattern")->load() - 1);
+    auto patBeats = [this] (int pi) { const auto& P = audioBank.p[pi]; return P.length * stepLengthBeats()[P.stepLen]; };
+
+    if (! seqRunning)
+    {
+        seqCurPat = selected;
+        const double L = patBeats (seqCurPat);
+        seqPatStart = std::floor (ppq / L + 1e-9) * L;     // align to the host's grid
+        seqRunning = true;
+        seqLastStep = seqLastTick = -1;
+    }
+    double L = patBeats (seqCurPat);
+    if (ppq < seqPatStart - 1e-9 || ppq > seqPatStart + 4 * L)   // host looped or relocated
+    {
+        seqCurPat = selected;
+        L = patBeats (seqCurPat);
+        seqPatStart = std::floor (ppq / L + 1e-9) * L;
+        seqLastStep = seqLastTick = -1;
+    }
+    for (int guard = 0; ppq >= seqPatStart + L - 1e-9 && guard < 64; ++guard)
+    {
+        seqPatStart += L;
+        seqCurPat = nextSeqPattern (seqCurPat, chain, selected);   // pattern changes land on pattern boundaries
+        L = patBeats (seqCurPat);
+        seqLastStep = seqLastTick = -1;
+    }
+
+    const SeqPattern& P = audioBank.p[seqCurPat];
+    seqPatternDisplay = seqCurPat;
+    const double sb = stepLengthBeats()[P.stepLen];
+    const double rel = ppq - seqPatStart;
+    const int s = juce::jlimit (0, P.length - 1, (int) std::floor (rel / sb + 1e-9));
+    seqStepFrac = (rel - s * sb) / sb;
+
+    int style, var;
+    effectivePhrase (P, s, style, var);
+    const Phrase& ph = getPhrase (style, var);
+    const int T = juce::jmax (1, ph.ticks);
+    const double tickLen = sb / T;
+    const int tick = juce::jlimit (0, T - 1, (int) std::floor ((rel - s * sb) / tickLen + 1e-9));
+    if (s == seqLastStep && tick == seqLastTick) return;
+
+    const bool newStep = s != seqLastStep;
+    const int firstTick = newStep ? 0 : seqLastTick + 1;
+    seqLastStep = s; seqLastTick = tick;
+    seqStepDisplay = s;
+
+    int src = s;
+    const int chord = effectiveChord (P, s, &src);
+    const bool isTie = P.steps[s].chord == kStepTie;
+    const int nChords = juce::jmax (1, audioProg.length);
+
+    if (newStep)
+    {
+        if (chord >= 0) currentChord = chord % nChords;
+
+        if (arpActive)                                     // the arp plays the step's chord instead of the phrase
+        {
+            if (! isTie)
+            {
+                sourceRelease (kStepBase, kStepBase + kStepKeys);
+                if (chord >= 0) triggerChord (chord % nChords, kStepBase, 0.8f, 0);
+            }
+            return;
+        }
+    }
+    if (arpActive || chord < 0 || audioProg.length <= 0) return;
+
+    // ties after this step: sustained notes are held through all of them
+    int tiesAhead = 0;
+    if (! isTie)
+        for (int i = s + 1; i < P.length && P.steps[i].chord == kStepTie; ++i) ++tiesAhead;
+
+    const double stepStart = seqPatStart + s * sb;
+    for (int t = firstTick; t <= tick; ++t)
+        for (const auto& ev : ph.ev)
+        {
+            if (ev.tick != t) continue;
+            const bool sustain = ev.tick == 0 && ev.len >= T && ev.gate >= 0.9f;
+            if (isTie && sustain) continue;                // already held from the tied step
+            double on = stepStart + t * tickLen;
+            if (T % 2 == 0 && t % 2 == 1) on += P.swing * tickLen * 0.5;   // swing the off-ticks
+            playPhraseEvent (ev, chord % nChords, P.steps[src].oct, on, tickLen, sustain ? tiesAhead * T : 0, ppq);
+        }
+}
+
+void XenochordProcessor::playPhraseEvent (const PhraseEv& ev, int chord, int octShift, double onPpq,
+                                          double tickLen, int extraTicks, double nowPpq)
+{
+    const auto& c = audioProg.chords[chord];
+    if (c.n <= 0) return;
+    float tones[kMaxTones + 1];
+    const int n = c.n;
+    for (int i = 0; i < n; ++i) tones[i] = c.cents[i];
+    std::sort (tones, tones + n);
+
+    const Tuning& t = currentTuning();
+    const double P = t.periodCents;
+    float sel[kMaxTones + 1]; int m = 0;
+    auto wrapUp = [&] (int k) { return (float) (tones[k % n] + (k / n) * P); };
+    auto wrapDn = [&] (int k) { return (float) (tones[n - 1 - (k % n)] - (k / n) * P); };
+
+    if      (ev.sel == selAll)   { for (int i = 0; i < n; ++i) sel[m++] = tones[i]; }
+    else if (ev.sel == selBass)  { sel[m++] = tones[0]; }
+    else if (ev.sel == selTop)   { sel[m++] = tones[n - 1]; }
+    else if (ev.sel == selUpper) { for (int i = (n > 1 ? 1 : 0); i < n; ++i) sel[m++] = tones[i]; }
+    else if (ev.sel >= 100)      { sel[m++] = wrapDn (ev.sel - 100); }
+    else if (ev.sel >= 60)       // even run of tuning steps from bass to top
+    {
+        const int k = ev.sel - 60;
+        const int a = t.stepOf (tones[0]), b = t.stepOf (tones[n - 1]);
+        sel[m++] = (float) t.centsOf (a + (int) std::lround ((b - a) * k / 7.0));
+    }
+    else sel[m++] = wrapUp (ev.sel);
+
+    const double shiftCents = (ev.oct + octShift) * P;
+    const double onDelay = juce::jmax (0.0, (onPpq - nowPpq) / ppqPerSample);
+    // gate shortens only the end of the note, so a tied note runs right up to the end of its last tie
+    const double durPpq = juce::jmax (tickLen * 0.05, (ev.len + extraTicks - ev.len * (1.0 - ev.gate)) * tickLen);
+
+    for (int k = 0; k < m; ++k)
+    {
+        double cents = sel[k] + shiftCents;
+        if (ev.shift != 0) cents = t.centsOf (t.stepOf (cents) + ev.shift);
+        const int order = ev.strumMs >= 0 ? k : (m - 1 - k);
+        const double strumSamples = order * std::abs (ev.strumMs) * 0.001 * sr;
+        const int delay = (int) (onDelay + strumSamples);
+
+        const int slot = seqKeySlot++ % kStepKeys;
+        const int key = kStepBase + slot;
+        releaseKeyRange (key, key + 1);
+        const float vel = juce::jlimit (0.05f, 1.f, ev.vel * 0.85f);
+        const float pan = 0.5f + 0.3f * std::sin ((float) (k * 1.9 + chord));
+        if (delay > 0 && numPending < 64) pending[numPending++] = { key, (float) cents, vel, pan, delay, false };
+        else triggerNote (key, (float) cents, vel, pan);
+        seqNotes[slot] = { key, onPpq + strumSamples * ppqPerSample + durPpq, extraTicks > 0, true };
+    }
+}
+
 // ---- MIDI out ----
 void XenochordProcessor::midiOutNoteOn (int key, float cents, float vel)
 {
@@ -711,6 +940,13 @@ void XenochordProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         if (tl.isLocked()) audioProg = sharedProg;
     }
 
+    if (bankVersion.load() != audioBankVersion)
+    {
+        const int v = bankVersion.load();
+        const juce::SpinLock::ScopedTryLockType tl (bankLock);
+        if (tl.isLocked()) { audioBank = sharedBank; audioBankVersion = v; }
+    }
+
     const SynthParams sp = snapshotParams();
 
     // ---- MIDI out mode changes ----
@@ -744,15 +980,25 @@ void XenochordProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     double ppqStart = 0;
     if (playOn)
     {
-        if (! wasPlaying) { internalPpq = 0; lastChordAbs = lastStepAbs = -1; }
+        if (! wasPlaying) { internalPpq = 0; lastChordAbs = lastStepAbs = -1; seqRunning = false; }
         ppqStart = hostPlaying ? hostPpq : internalPpq;
     }
     else if (wasPlaying)
     {
         sourceRelease (kSeqBase, kSeqBase + 100);
+        stepSeqStop();
         currentChord = -1;
     }
     wasPlaying = playOn;
+
+    const bool stepSeqOn = p ("stepseq")->load() > 0.5f;
+    if (stepSeqOn != lastStepSeqOn)      // switching between progression playback and the step sequencer
+    {
+        sourceRelease (kSeqBase, kSeqBase + 100);
+        stepSeqStop();
+        lastChordAbs = lastStepAbs = -1;
+        lastStepSeqOn = stepSeqOn;
+    }
     // Arp clock: whenever the host transport runs, lock to the host's song position so steps land
     // on the project's beat grid (even with Xenochord's own Play off). With the host stopped it
     // free-runs at the host tempo (or the Tempo knob when the host reports none).
@@ -770,6 +1016,7 @@ void XenochordProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         arpLastStep = -1; arpRhythmCounter = arpNoteCounter = 0; arpSounding = false;
         arpStepDisplay = -1;
         lastChordAbs = -1;      // sequencer re-sends its chord
+        seqLastStep = seqLastTick = -1;
         lastAudition = -1;      // re-send a held audition
     }
 
@@ -814,7 +1061,11 @@ void XenochordProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             ++midiIt;
         }
 
-        if (playOn) sequencerTick (ppqStart + pos * ppqPerSample);
+        if (playOn)
+        {
+            if (stepSeqOn) stepSeqTick (ppqStart + pos * ppqPerSample);
+            else           sequencerTick (ppqStart + pos * ppqPerSample);
+        }
         if (arpActive) arpTick (arpPpqStart + pos * ppqPerSample);
 
         for (int i = 0; i < numPending; ++i)
@@ -876,6 +1127,7 @@ void XenochordProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     state.setProperty ("progression", engine.serialise(), nullptr);
+    state.setProperty ("seqbank", serialiseBank (seqBank), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
 }
 
@@ -893,6 +1145,8 @@ void XenochordProcessor::setStateInformation (const void* data, int sizeInBytes)
                 needRegen = needRevoice = false;
                 revoice();
             }
+            if (deserialiseBank (tree.getProperty ("seqbank").toString(), seqBank))
+                seqBankChanged();
             needMts = false;
             updateMts();
         }

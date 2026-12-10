@@ -50,7 +50,7 @@ juce_add_plugin(Xenochord
   VST3_CATEGORIES Instrument Synth
   VST3_AUTO_MANIFEST ${XENOCHORD_VST3_MANIFEST})
 
-target_sources(Xenochord PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp ThirdParty/MTS-ESP/libMTSMaster.cpp)
+target_sources(Xenochord PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/StepSeqView.cpp ThirdParty/MTS-ESP/libMTSMaster.cpp)
 
 target_compile_definitions(Xenochord PUBLIC
   JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
@@ -75,7 +75,7 @@ endif()
 
 if(XENOCHORD_BUILD_TOOLS)
   juce_add_console_app(XenoRender PRODUCT_NAME "XenoRender")
-  target_sources(XenoRender PRIVATE tools/RenderDemo.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp ThirdParty/MTS-ESP/libMTSMaster.cpp)
+  target_sources(XenoRender PRIVATE tools/RenderDemo.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/StepSeqView.cpp ThirdParty/MTS-ESP/libMTSMaster.cpp)
   target_include_directories(XenoRender PRIVATE Source)
   target_compile_definitions(XenoRender PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Build_Standalone=0 JUCE_MODAL_LOOPS_PERMITTED=1)
   target_link_libraries(XenoRender PRIVATE ${CMAKE_DL_LIBS} juce::juce_audio_utils juce::juce_dsp juce::juce_gui_basics

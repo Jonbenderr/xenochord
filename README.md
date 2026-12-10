@@ -47,6 +47,39 @@ numeral plus the chord's intervals in cents. The prefix shows the size of the th
 - **MIDI Mode → Microtonal Keys:** every MIDI key is one step of the current tuning, counted
   from the root note. In 31-EDO, the 31 keys above the root span one octave.
 
+## Step sequencer (J-6 style)
+
+Click the **STEP SEQUENCER** tab (it shares the space with the synth controls) and turn on
+**STEP SEQ ON**. **Play** then runs the step sequencer instead of looping the progression. It
+locks to your DAW's tempo and bar grid.
+
+- **8 patterns × up to 64 steps.** Pick a pattern with buttons 1–8 (automatable as *Seq Pattern*;
+  switches land at the end of the current pattern). **CHAIN** plays all non-empty patterns in order.
+- **Each step** holds a chord from the progression, a **tie** (holds the previous chord) or a rest.
+  Steps point at chord *slots*, so re-voicing or changing the tuning updates every pattern.
+- **Phrases (STYLE + VARIATION)**, like the J-6: every chord is played through a phrase. There are
+  9 styles × 8 variations: **Sustain, Repeat, Arp Up, Arp Down, Broken, Strum, Rhythm, Bass + Chord**
+  and **Micro**. Micro moves by steps of the current tuning: grace notes, slides, trills, step runs,
+  beating clusters. The pattern has a phrase. Turn on **STEP STYLE** to give the selected step its
+  own; following steps use it until the next step with its own phrase.
+- **Step length** 1/16 to 1 bar, **length** 1–64 steps, **swing**.
+
+**Entering steps**
+- **Step entry** (stopped): click a step, then click a chord card or play a chord-trigger key.
+  The chord goes in and the selection moves to the next step. **TIE** ties the selected step.
+- **Real-time record:** turn on **REC**, press Play and play chord-trigger keys (or click cards).
+  Chords land on the nearest step.
+- **In the grid:** drag from a step to paint its chord across others. Mouse wheel cycles
+  rest → chords → tie. Double-click clears. Keys: `1`–`8` chord, `T` tie, `Delete` clear,
+  arrows move, `+`/`-` octave.
+- **Right-click a step** for chord, phrase, octave, copy/paste/insert/delete step, and for the
+  pattern: duplicate (doubles the length, like the J-6's DUPL), copy/paste, fill from the
+  progression, clear.
+- **FILL** fills the pattern with the progression, each chord for 1–16 steps.
+
+Patterns 1–4 come pre-filled from the progression (Repeat 8ths, Alberti, strum, boom-chick).
+With the **arpeggiator** on, the step sequencer feeds each step's chord to the arp instead of its phrase.
+
 ## Arpeggiator
 
 Turn on **ARP ON** and every chord, whether from the sequencer, a chord-trigger key, a clicked

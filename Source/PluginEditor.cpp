@@ -225,6 +225,7 @@ void ProgressionView::mouseDown (const MouseEvent& e)
     selected = i;
     proc.setAudition (i);
     if (onSelect) onSelect();
+    if (onChordClicked) onChordClicked (i);
     repaint();
 }
 
@@ -362,7 +363,7 @@ Combo* XenochordEditor::addCombo (const String& id, const String& name)
 }
 
 XenochordEditor::XenochordEditor (XenochordProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), progView (p), wheel (p), arpView (p)
+    : AudioProcessorEditor (&p), proc (p), progView (p), wheel (p), arpView (p), stepView (p)
 {
     setLookAndFeel (&lnf);
 
@@ -456,7 +457,30 @@ XenochordEditor::XenochordEditor (XenochordProcessor& p)
     addAndMakeVisible (progView);
     addAndMakeVisible (wheel);
 
-    setSize (1180, 788);
+    // synth controls live on the SYNTH tab; the step sequencer shares that space
+    for (auto& [id, k] : knobById)
+        if (id.startsWith ("osc") || id.startsWith ("fe") || id.startsWith ("ae") || id.startsWith ("lfo")
+            || id == "cutoff" || id == "reso" || id == "drive" || id == "fenv" || id == "keytrk"
+            || id == "chorus" || id == "reverb" || id == "master")
+            synthComps.push_back (k);
+    for (auto& [id, c] : comboById)
+        if (id.startsWith ("osc") || id == "ftype" || id == "lfoshape") synthComps.push_back (c);
+
+    addChildComponent (stepView);
+    for (auto* t : { &synthTab, &seqTab })
+    {
+        t->setClickingTogglesState (true);
+        t->setRadioGroupId (4242);
+        t->setColour (TextButton::buttonOnColourId, XC::teal);
+        addAndMakeVisible (*t);
+    }
+    synthTab.setToggleState (true, dontSendNotification);
+    seqTab.setComponentID ("seqTab");
+    synthTab.onClick = [this] { setShowSeq (false); };
+    seqTab.onClick   = [this] { setShowSeq (true); };
+    progView.onChordClicked = [this] (int i) { if (showSeq) stepView.chordCardClicked (i); };
+
+    setSize (1180, 818);
     updateMidiStatus();
     startTimerHz (30);
 }
@@ -497,8 +521,26 @@ void XenochordEditor::updateMidiStatus()
     knobById["bendrange"]->setAlpha (mode == 2 ? 1.f : 0.35f);
 }
 
+void XenochordEditor::setShowSeq (bool seq)
+{
+    showSeq = seq;
+    for (auto* c : synthComps) c->setVisible (! seq);
+    stepView.setVisible (seq);
+    synthTab.setToggleState (! seq, dontSendNotification);
+    seqTab.setToggleState (seq, dontSendNotification);
+    if (seq) stepView.refreshControls();
+    repaint();
+}
+
 void XenochordEditor::timerCallback()
 {
+    {
+        XenochordProcessor::SeqInput in;
+        while (proc.popSeqInput (in)) stepView.handleInput (in);
+        if (showSeq) stepView.timerTick();
+        const bool on = proc.apvts.getRawParameterValue ("stepseq")->load() > 0.5f;
+        seqTab.setButtonText (on ? "STEP SEQUENCER  (ON)" : "STEP SEQUENCER");
+    }
     updateMidiStatus();
     {
         const int pos = proc.arpStepDisplay.load();
@@ -597,14 +639,18 @@ void XenochordEditor::resized()
     }
 
     // ---------------- synth sections ----------------
-    const int y1 = harm.getBottom() + 8 + 132 + 8, h = 132, gap = 8;
+    const int tabY = harm.getBottom() + 8 + 132 + 6;
+    synthTab.setBounds (12, tabY, 90, 24);
+    seqTab.setBounds (108, tabY, 170, 24);
+    const int y1 = tabY + 30, h = 132, gap = 8;
+    stepView.setBounds (12, y1, getWidth() - 24, 2 * h + gap);
     const int y2 = y1 + h + gap;
     const int wSmall = 270, wBig = getWidth() - 24 - 3 * wSmall - 3 * gap;
 
     auto sec = [&] (const String& title, int x, int y, int w, Colour col, Combo* combo, std::initializer_list<Knob*> ks)
     {
         Rectangle<int> r (x, y, w, h);
-        sections.push_back ({ title, r, col });
+        sections.push_back ({ title, r, col, true });
         if (combo) combo->setBounds (r.getRight() - 112, r.getY() + 5, 104, 22);
         layoutKnobs (r.withTrimmedTop (32).reduced (6, 4), ks);
     };
@@ -650,6 +696,7 @@ void XenochordEditor::paint (Graphics& g)
 
     for (auto& s : sections)
     {
+        if (s.synth && showSeq) continue;
         auto r = s.r.toFloat();
         g.setColour (XC::panel);
         g.fillRoundedRectangle (r, 10.f);
