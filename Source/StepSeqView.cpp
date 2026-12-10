@@ -225,15 +225,15 @@ String StepSeqView::stepDescription (int s) const
     auto& P = const_cast<StepSeqView*> (this)->pat();
     String d = "Step " + String (s + 1) + ":  ";
     const auto& st = P.steps[s];
-    if (st.chord >= 0)         d << chordName (st.chord) << " (chord " << (st.chord + 1) << ")";
+    if (st.chord >= 0)         d << chordName (st.chord) << " (chord " << String ((int) st.chord + 1) << ")";
     else if (st.chord == kStepTie) d << "tie (holds the previous chord)";
     else                       d << "rest";
     int style, var;
     effectivePhrase (P, s, style, var);
     const auto& S = getPhraseStyles()[(size_t) style];
-    d << "   |   Phrase: " << S.name << " / " << S.vars[(size_t) var].name;
+    d << "   |   Phrase: " << String (S.name) << " / " << String (S.vars[(size_t) var].name);
     d << (st.style >= 0 ? " (this step)" : " (inherited)");
-    if (st.oct != 0) d << "   |   Octave " << (st.oct > 0 ? "+" : "") << st.oct;
+    if (st.oct != 0) d << "   |   Octave " << (st.oct > 0 ? "+" : "") << String ((int) st.oct);
     d << "      Click a chord card to enter it here. Right-click a step for more.";
     return d;
 }
